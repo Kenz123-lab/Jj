@@ -1,0 +1,263 @@
+---------------
+-- AUTO GAME SETUP
+---------------
+
+local StarterGui = game:GetService("StarterGui")
+local Replicated = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+local Players = game:GetService("Players")
+
+print("Starting FULL AUTO SETUP...")
+
+--------------------------------------------------------------------
+-- 1) CREATE REMOTES
+--------------------------------------------------------------------
+local function ensureRemote(name, className)
+	if not Replicated:FindFirstChild(name) then
+		local obj = Instance.new(className)
+		obj.Name = name
+		obj.Parent = Replicated
+	end
+	return Replicated[name]
+end
+
+local Remote_RequestBaseList = ensureRemote("Remote_RequestBaseList", "RemoteFunction")
+local Remote_AttemptClaimBase = ensureRemote("Remote_AttemptClaimBase", "RemoteEvent")
+local Remote_ClaimResult = ensureRemote("Remote_ClaimResult", "RemoteEvent")
+
+print("[OK] Remotes created.")
+
+--------------------------------------------------------------------
+-- 2) CREATE MAP (IF NOT EXIST)
+--------------------------------------------------------------------
+if not Workspace:FindFirstChild("SAB_Map_v1") then
+	local Map = Instance.new("Model")
+	Map.Name = "SAB_Map_v1"
+	Map.Parent = Workspace
+
+	-- Floor
+	local floor = Instance.new("Part")
+	floor.Size = Vector3.new(90,1,250)
+	floor.Position = Vector3.new(0,0,0)
+	floor.Anchored = true
+	floor.BrickColor = BrickColor.new("Bright green")
+	floor.Name = "Floor"
+	floor.Parent = Map
+
+	-- Red carpet
+	local carpet = Instance.new("Part")
+	carpet.Size = Vector3.new(18,1,220)
+	carpet.Position = Vector3.new(0,1,-10)
+	carpet.Anchored = true
+	carpet.BrickColor = BrickColor.new("Bright red")
+	carpet.Name = "RedCarpet"
+	carpet.Parent = Map
+
+	-- Walls
+	local function wall(name, size, pos)
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Size = size
+		p.Position = pos
+		p.Anchored = true
+		p.BrickColor = BrickColor.new("Bright green")
+		p.Parent = Map
+	end
+
+	wall("WallFront", Vector3.new(90,3,3), Vector3.new(0,1,-125))
+	wall("WallBack",  Vector3.new(90,3,3), Vector3.new(0,1,125))
+	wall("WallLeft",  Vector3.new(3,3,250), Vector3.new(-45,1,0))
+	wall("WallRight", Vector3.new(3,3,250), Vector3.new(45,1,0))
+
+	-- Bases folder
+	local BasesFolder = Instance.new("Folder")
+	BasesFolder.Name = "Bases"
+	BasesFolder.Parent = Map
+
+	-- Base 1
+	local Base1 = Instance.new("Model")
+	Base1.Name = "Base1"
+	Base1.Parent = BasesFolder
+
+	local baseFloor = Instance.new("Part")
+	baseFloor.Name = "BaseFloor"
+	baseFloor.Size = Vector3.new(12,1,12)
+	baseFloor.Position = Vector3.new(0,1,-20)
+	baseFloor.Anchored = true
+	baseFloor.BrickColor = BrickColor.new("Bright yellow")
+	baseFloor.Parent = Base1
+
+	Base1:SetAttribute("OwnerUserId", 0)
+	Base1:SetAttribute("SpawnX", baseFloor.Position.X)
+	Base1:SetAttribute("SpawnY", baseFloor.Position.Y + 5)
+	Base1:SetAttribute("SpawnZ", baseFloor.Position.Z)
+
+	print("[OK] Map created.")
+else
+	print("[INFO] Map already exists — skipped.")
+end
+
+--------------------------------------------------------------------
+-- 3) CREATE GUI AUTOMATICALLY
+--------------------------------------------------------------------
+local ClaimUI = StarterGui:FindFirstChild("ClaimUI")
+if ClaimUI then ClaimUI:Destroy() end
+
+local screen = Instance.new("ScreenGui")
+screen.Name = "ClaimUI"
+screen.ResetOnSpawn = false
+screen.Parent = StarterGui
+
+-- BUTTON
+local btn = Instance.new("TextButton")
+btn.Name = "ClaimButton"
+btn.Size = UDim2.new(0,200,0,60)
+btn.Position = UDim2.new(0.5,-100,0,40)
+btn.Text = "Claim Base"
+btn.BackgroundColor3 = Color3.fromRGB(50,50,50)
+btn.TextColor3 = Color3.fromRGB(255,255,255)
+btn.Parent = screen
+
+-- LocalScript
+local localScript = Instance.new("LocalScript")
+localScript.Name = "ClaimLocal"
+localScript.Parent = screen
+
+localScript.Source = [[
+local Rep = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+
+local player = Players.LocalPlayer
+local RF = Rep:WaitForChild("Remote_RequestBaseList")
+local RE_Attempt = Rep:WaitForChild("Remote_AttemptClaimBase")
+local RE_Result = Rep:WaitForChild("Remote_ClaimResult")
+
+local gui = script.Parent
+local btn = gui:WaitForChild("ClaimButton")
+
+local selected = nil
+
+local function update()
+	local bases = RF:InvokeServer()
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then selected=nil btn.Text="Claim Base" return end
+
+	local nearest
+	local nearestDist
+
+	for _,base in pairs(bases) do
+		if base.OwnerUserId == 0 then
+			local dist = (hrp.Position - base.Position).Magnitude
+			if not nearestDist or dist < nearestDist then
+				nearest = base
+				nearestDist = dist
+			end
+		end
+	end
+
+	if nearest and nearestDist < 40 then
+		selected = nearest.Name
+		btn.Text = "Claim " .. nearest.Name
+	else
+		selected = nil
+		btn.Text = "Claim Base"
+	end
+end
+
+btn.MouseButton1Click:Connect(function()
+	if selected then
+		RE_Attempt:FireServer(selected)
+	end
+end)
+
+RE_Result.OnClientEvent:Connect(function(success, msg)
+	btn.Text = msg
+	wait(1.2)
+	btn.Text = "Claim Base"
+end)
+
+while true do
+	update()
+	wait(1)
+end
+]]
+
+print("[OK] GUI installed.")
+
+--------------------------------------------------------------------
+-- 4) SERVER CLAIM LOGIC
+--------------------------------------------------------------------
+Remote_RequestBaseList.OnServerInvoke = function(player)
+	local map = Workspace:FindFirstChild("SAB_Map_v1")
+	local bases = map:FindFirstChild("Bases")
+	local out = {}
+
+	for _, b in ipairs(bases:GetChildren()) do
+		local floor = b:FindFirstChild("BaseFloor")
+		if floor then
+			table.insert(out,{
+				Name = b.Name,
+				Position = floor.Position,
+				OwnerUserId = b:GetAttribute("OwnerUserId") or 0
+			})
+		end
+	end
+	return out
+end
+
+Remote_AttemptClaimBase.OnServerEvent:Connect(function(player, name)
+	local map = Workspace:FindFirstChild("SAB_Map_v1")
+	local bases = map:FindFirstChild("Bases")
+	local base = bases:FindFirstChild(name)
+	if not base then
+		Remote_ClaimResult:FireClient(player,false,"NoBase")
+		return
+	end
+
+	if base:GetAttribute("OwnerUserId") ~= 0 then
+		Remote_ClaimResult:FireClient(player,false,"AlreadyClaimed")
+		return
+	end
+
+	local floor = base:FindFirstChild("BaseFloor")
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then
+		Remote_ClaimResult:FireClient(player,false,"NoCharacter")
+		return
+	end
+
+	local dist = (hrp.Position - floor.Position).Magnitude
+	if dist > 40 then
+		Remote_ClaimResult:FireClient(player,false,"TooFar")
+		return
+	end
+
+	-- SUCCESS
+	base:SetAttribute("OwnerUserId", player.UserId)
+
+	Remote_ClaimResult:FireClient(player,true,"Claimed!")
+end)
+
+-- TELEPORT PLAYER TO CLAIMED BASE
+Players.PlayerAdded:Connect(function(player)
+	player.CharacterAdded:Connect(function(char)
+		wait(0.3)
+		local map = Workspace:FindFirstChild("SAB_Map_v1")
+		local bases = map:FindFirstChild("Bases")
+
+		for _, b in ipairs(bases:GetChildren()) do
+			if b:GetAttribute("OwnerUserId") == player.UserId then
+				local x = b:GetAttribute("SpawnX")
+				local y = b:GetAttribute("SpawnY")
+				local z = b:GetAttribute("SpawnZ")
+				local hrp = char:WaitForChild("HumanoidRootPart")
+				hrp.CFrame = CFrame.new(x,y,z)
+				break
+			end
+		end
+	end)
+end)
+
+print("FULL AUTO SETUP COMPLETE. GAME READY.")
